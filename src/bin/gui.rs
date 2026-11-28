@@ -802,7 +802,7 @@ impl App {
         card(ui, "Diagnóstico", |ui| {
             grid_row(ui, "Dispositivo", if self.device.is_some() { "FUN60 PRO conectado" } else { "Não conectado" });
             if let Some(device) = &self.device {
-                grid_row(ui, "VID:PID", &format!("{:04x}:{:04x}", device.identity.vendor_id, device.identity.product_id));
+                grid_row(ui, "Device id", &device.identity.device_id.to_string());
                 grid_row(ui, "Interface USB", &device.identity.interface.to_string());
                 grid_row(ui, "Firmware", &format!("{:#06x}", device.identity.usb_version));
             }
