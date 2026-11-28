@@ -121,6 +121,42 @@ const KEY_WIDTHS: [&[f32]; 5] = [
     &[1.25, 1.25, 1.25, 1.25, 6.25, 1.25, 1.25, 1.25],
 ];
 
+fn paint_keyboard(ui: &egui::Ui, rect: egui::Rect) {
+    let painter = ui.painter();
+    let body = rect.shrink2(egui::vec2(20.0, 36.0));
+    painter.rect_filled(body, CornerRadius::same(12), Color32::from_rgb(19, 18, 20));
+    painter.rect_stroke(body, CornerRadius::same(12), egui::Stroke::new(1.0, Color32::from_rgb(92, 87, 94)), egui::StrokeKind::Inside);
+    let rows: [&[f32]; 5] = [
+        &[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.7],
+        &[1.5,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.5],
+        &[1.75,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,2.0],
+        &[2.25,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,2.75],
+        &[1.25,1.25,1.25,1.25,6.25,1.25,1.25,1.25],
+    ];
+    let gap = 4.0;
+    let row_h = (body.height() - gap * 4.0) / 5.0;
+    let total_units = 15.0;
+    let unit = (body.width() - gap * 13.0) / total_units;
+    let spectrum = [
+        Color32::from_rgb(86, 55, 190), Color32::from_rgb(46, 91, 220),
+        Color32::from_rgb(28, 155, 190), Color32::from_rgb(42, 170, 103),
+        Color32::from_rgb(180, 170, 50), Color32::from_rgb(205, 105, 49),
+    ];
+    for (row_idx, widths) in rows.iter().enumerate() {
+        let mut x = body.left();
+        let y = body.top() + row_idx as f32 * (row_h + gap);
+        for (idx, width) in widths.iter().enumerate() {
+            let w = unit * width + gap * (width - 1.0);
+            let key = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, row_h));
+            let color = spectrum[((idx + row_idx * 2) * spectrum.len() / 14).min(spectrum.len()-1)];
+            painter.rect_filled(key, CornerRadius::same(4), Color32::from_rgb(26, 25, 29));
+            painter.rect_stroke(key, CornerRadius::same(4), egui::Stroke::new(2.0, color), egui::StrokeKind::Inside);
+            painter.rect_filled(key.shrink(4.0), CornerRadius::same(3), Color32::from_rgb(36, 34, 39));
+            x += w + gap;
+        }
+    }
+}
+
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -587,24 +623,69 @@ fn apply_theme(ctx: &egui::Context) {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.header(ctx);
-        self.sidebar(ctx);
-        self.footer(ctx);
-
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(Margin::same(18)))
+            .frame(egui::Frame::new().fill(SURFACE_LOW).inner_margin(Margin::same(22)))
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| match self.tab {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Fun 60 Pro").size(28.0).color(TEXT).strong());
+                    ui.add_space(18.0);
+
+                    let width = ui.available_width().min(820.0);
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 245.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, CornerRadius::same(12), SURFACE);
+                    ui.painter().rect_stroke(rect, CornerRadius::same(12),
+                        egui::Stroke::new(1.2, Color32::from_rgb(12, 10, 10)), egui::StrokeKind::Inside);
+                    paint_keyboard(ui, rect);
+
+                    ui.add_space(24.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space((ui.available_width() - 5.0 * 112.0 - 4.0 * 10.0).max(0.0) * 0.5);
+                        let buttons = [
+                            ("⚙", "Misc", Tab::Settings),
+                            ("▦", "Hall", Tab::Magnetic),
+                            ("⌂", "Home", Tab::Status),
+                            ("☼", "Lights", Tab::Lighting),
+                            ("⌘", "Debug", Tab::Debug),
+                        ];
+                        for (glyph, label, tab) in buttons {
+                            let selected = self.tab == tab;
+                            let fill = if selected { PRIMARY_CONTAINER } else { SURFACE_CONTAINER };
+                            let button = ui.add_sized([112.0, 78.0],
+                                egui::Button::new(
+                                    RichText::new(format!("{glyph}\n{label}")).size(16.0)
+                                        .color(if selected { ON_PRIMARY_CONTAINER } else { TEXT })
+                                ).fill(fill).corner_radius(12));
+                            if button.clicked() { self.tab = tab; }
+                        }
+                    });
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        let connected = self.device.is_some();
+                        let color = if connected { PRIMARY_FILL } else { ERR };
+                        let (dot, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                        ui.painter().circle_filled(dot.center(), 6.0, color);
+                        ui.label(RichText::new(if connected { "Connected" } else { "Disconnected" })
+                            .size(16.0).color(TEXT));
+                        if !connected && ui.button("Reconnect").clicked() {
+                            self.pending = Some(Action::Reconnect);
+                        }
+                    });
+                });
+
+                ui.add_space(12.0);
+                ui.separator();
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    match self.tab {
                         Tab::Status => self.status_tab(ui),
                         Tab::Lighting => self.lighting_tab(ui),
                         Tab::Settings => self.settings_tab(ui),
                         Tab::Keymap => self.keymap_tab(ui),
                         Tab::Magnetic => self.magnetic_tab(ui),
-                    });
+                        Tab::Debug => self.debug_tab(ui),
+                    }
+                });
             });
-
         self.process_pending();
     }
 }
@@ -715,6 +796,26 @@ impl App {
                 };
                 ui.label(RichText::new(&self.message).color(color));
             });
+    }
+
+    fn debug_tab(&mut self, ui: &mut egui::Ui) {
+        card(ui, "Diagnóstico", |ui| {
+            grid_row(ui, "Dispositivo", if self.device.is_some() { "FUN60 PRO conectado" } else { "Não conectado" });
+            if let Some(device) = &self.device {
+                grid_row(ui, "VID:PID", &format!("{:04x}:{:04x}", device.identity.vendor_id, device.identity.product_id));
+                grid_row(ui, "Interface USB", &device.identity.interface.to_string());
+                grid_row(ui, "Firmware", &format!("{:#06x}", device.identity.usb_version));
+            }
+            grid_row(ui, "Último evento", &self.message);
+            if let Some(error) = &self.error {
+                ui.colored_label(ERR, error);
+            }
+            ui.horizontal(|ui| {
+                if accent_button(ui, "Reconectar").clicked() { self.pending = Some(Action::Reconnect); }
+                if ui.button("Recarregar estado").clicked() { self.pending = Some(Action::Refresh); }
+                if ui.button("Abrir editor de teclas").clicked() { self.tab = Tab::Keymap; }
+            });
+        });
     }
 
     fn status_tab(&mut self, ui: &mut egui::Ui) {
