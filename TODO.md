@@ -5,10 +5,10 @@ Lista de tarefas pendentes do projeto. Marque `[x]` quando concluído.
 ## UI
 
 - [ ] **Reformar UI** — revisar e melhorar a interface gráfica (`keycore/src/bin/gui.rs`).
-  - [ ] Simplificar a aba de iluminação (efeitos, paleta, sliders).
-  - [ ] Preview do teclado mais legível (labels, estados visuais).
-  - [ ] Deixar Rapid Trigger e SnapKey (SOCD) intuitivos, sem termos técnicos.
-  - [ ] Revisar temas, espaçamento e responsividade das janelas.
+  - [x] Simplificar a aba de iluminação (efeitos, paleta, sliders).
+  - [x] Preview do teclado mais legível (labels, estados visuais).
+  - [x] Deixar Rapid Trigger e SnapKey (SOCD) intuitivos, sem termos técnicos.
+  - [x] Revisar temas, espaçamento e responsividade das janelas (Material You 3).
   - [ ] Validar visualmente no hardware com o usuário.
 
 ## Protocolo / verificação

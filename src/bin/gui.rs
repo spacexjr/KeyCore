@@ -6,7 +6,9 @@
 
 use std::rc::Rc;
 
-use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, TextStyle};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, TextStyle,
+};
 
 use keycore::config::storage;
 use keycore::features::hall_effect::{self, HallState};
@@ -15,17 +17,86 @@ use keycore::features::profiles::{Settings, REPORT_RATES};
 use keycore::features::rgb::{self, LightState, SideLightState};
 use keycore::Device;
 
-const BG: Color32 = Color32::from_rgb(12, 12, 18);
-const PANEL: Color32 = Color32::from_rgb(18, 18, 26);
-const CARD: Color32 = Color32::from_rgb(27, 27, 38);
-const CARD_HOVER: Color32 = Color32::from_rgb(34, 34, 48);
-const ACCENT: Color32 = Color32::from_rgb(124, 92, 255);
-const CYAN: Color32 = Color32::from_rgb(80, 220, 230);
-const TEXT: Color32 = Color32::from_rgb(230, 230, 240);
-const MUTED: Color32 = Color32::from_rgb(150, 150, 170);
-const OK: Color32 = Color32::from_rgb(80, 220, 130);
-const ERR: Color32 = Color32::from_rgb(255, 105, 120);
-const WARN: Color32 = Color32::from_rgb(255, 190, 90);
+// Material You 3 — dark scheme seeded from the reference image's green accent
+// (#00c61c) over warm neutral surfaces (#2c2727 / #1e1e1e).
+const SURFACE: Color32 = Color32::from_rgb(27, 27, 28);
+const SURFACE_LOW: Color32 = Color32::from_rgb(35, 31, 31);
+const SURFACE_CONTAINER: Color32 = Color32::from_rgb(44, 39, 39);
+const SURFACE_CONTAINER_HIGH: Color32 = Color32::from_rgb(60, 56, 56);
+const SURFACE_CONTAINER_HIGHEST: Color32 = Color32::from_rgb(74, 68, 68);
+
+const PRIMARY: Color32 = Color32::from_rgb(183, 245, 178);
+const PRIMARY_FILL: Color32 = Color32::from_rgb(0, 198, 28);
+const ON_PRIMARY: Color32 = Color32::from_rgb(6, 49, 11);
+const PRIMARY_CONTAINER: Color32 = Color32::from_rgb(30, 81, 36);
+const ON_PRIMARY_CONTAINER: Color32 = Color32::from_rgb(196, 247, 190);
+const TERTIARY: Color32 = Color32::from_rgb(168, 218, 208);
+
+const ON_SURFACE: Color32 = Color32::from_rgb(230, 225, 229);
+const ON_SURFACE_VARIANT: Color32 = Color32::from_rgb(194, 190, 197);
+const OUTLINE: Color32 = Color32::from_rgb(142, 138, 147);
+const OUTLINE_VARIANT: Color32 = Color32::from_rgb(73, 69, 79);
+
+const ERROR: Color32 = Color32::from_rgb(255, 180, 171);
+const ERROR_CONTAINER: Color32 = Color32::from_rgb(105, 0, 5);
+const WARN: Color32 = Color32::from_rgb(255, 216, 168);
+
+// Compatibility aliases used throughout the widgets.
+const BG: Color32 = SURFACE;
+const PANEL: Color32 = SURFACE_LOW;
+const CARD: Color32 = SURFACE_CONTAINER;
+const CARD_HOVER: Color32 = SURFACE_CONTAINER_HIGH;
+const ACCENT: Color32 = PRIMARY;
+const ACCENT_DIM: Color32 = Color32::from_rgb(53, 90, 56);
+const CYAN: Color32 = TERTIARY;
+const TEXT: Color32 = ON_SURFACE;
+const MUTED: Color32 = ON_SURFACE_VARIANT;
+const OK: Color32 = PRIMARY;
+const ERR: Color32 = ERROR;
+
+/// Friendly names shown in the UI; the vendor names stay available on hover.
+const EFFECT_LABELS: [&str; rgb::LIGHT_EFFECTS.len()] = [
+    "Desligado",
+    "Sempre ligado",
+    "Respiração",
+    "Neon",
+    "Onda",
+    "Ripple",
+    "Chuva",
+    "Cobra",
+    "Ao pressionar",
+    "Convergência",
+    "Onda senoidal",
+    "Caleidoscópio",
+    "Linha",
+    "Imagem",
+    "Laser",
+    "Círculo",
+    "Multicor",
+    "Chuva forte",
+    "Meteoro",
+    "Pressionar/apagar",
+    "Música 3",
+    "Cor da tela",
+    "Música 2",
+    "Trem",
+    "Fogos",
+    "Cor personalizada",
+];
+
+const SIDE_EFFECT_LABELS: [&str; rgb::SIDE_EFFECTS.len()] = [
+    "Desligado",
+    "Sempre ligado",
+    "Respiração",
+    "Neon",
+    "Onda",
+    "Cobra",
+    "Música",
+];
+
+const COLOR_LABELS: [&str; rgb::COMMON_COLORS.len()] = [
+    "Vermelho", "Verde", "Azul", "Laranja", "Roxo", "Amarelo", "Branco",
+];
 
 /// Physical slot order of the 61-key `Common61_gk06` matrix, derived from the
 /// vendor default matrix (HID usages). Each row is left → right.
@@ -74,6 +145,13 @@ enum Tab {
     Magnetic,
 }
 
+/// Which state the shared 61-key preview visualises.
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum PreviewMode {
+    Keymap,
+    Magnetic,
+}
+
 enum Action {
     Reconnect,
     Refresh,
@@ -110,6 +188,9 @@ struct App {
     keymaps: Option<Vec<KeymapLayer>>,
     hall: Option<HallState>,
     edit_layer: u8,
+    /// Slot selected in the keymap editor (independent from the magnetic slot).
+    keymap_slot: u8,
+    /// Slot selected in the magnetic editor.
     edit_slot: u8,
     edit_usage: String,
     /// Local edits for the selected magnetic key.
@@ -142,6 +223,7 @@ impl App {
             keymaps: None,
             hall: None,
             edit_layer: 0,
+            keymap_slot: 0,
             edit_slot: 0,
             edit_usage: "0x04".into(),
             rt_enabled: false,
@@ -244,12 +326,27 @@ impl App {
         self.edit_fire_press = at(&hall.fire_press_mm);
         self.edit_fire_lift = at(&hall.fire_lift_mm);
         self.edit_dead_zone = at(&hall.dead_zone_mm);
-        if let Some(map) = &self.keymaps {
-            if let Some(s) = map[0].slots.get(slot) {
-                if s.usage != 0 {
-                    self.edit_usage = format!("0x{:02x}", s.usage);
-                }
-            }
+    }
+
+    /// Copy the selected keymap slot into the remap editor.
+    fn sync_keymap_edit(&mut self) {
+        let slot = self.keymap_slot as usize;
+        let usage = self
+            .keymaps
+            .as_ref()
+            .and_then(|layers| layers.get(self.edit_layer as usize))
+            .and_then(|layer| layer.slots.get(slot))
+            .map(|s| s.usage)
+            .filter(|u| *u != 0)
+            .unwrap_or_else(|| {
+                keymap::default_layer(0)
+                    .slots
+                    .get(slot)
+                    .map(|s| s.usage)
+                    .unwrap_or(0)
+            });
+        if usage != 0 {
+            self.edit_usage = format!("0x{usage:02x}");
         }
     }
 
@@ -292,7 +389,15 @@ impl App {
                     self.level = Level::Error;
                 }
             },
-            Action::Refresh => self.reload_scalars(),
+            Action::Refresh => {
+                self.reload_scalars();
+                self.reload_keymaps();
+                self.reload_hall();
+                if self.level != Level::Error {
+                    self.level = Level::Ok;
+                    self.message = "Estado recarregado.".into();
+                }
+            }
             Action::LoadKeymaps => self.reload_keymaps(),
             Action::LoadHall => self.reload_hall(),
             Action::ApplyLight => {
@@ -343,7 +448,7 @@ impl App {
                 Ok(usage) => {
                     backup(&device);
                     let result =
-                        device.write_key_slot(self.edit_layer, 0, self.edit_slot, usage, true);
+                        device.write_key_slot(self.edit_layer, 0, self.keymap_slot, usage, true);
                     self.finish(result, "Slot do keymap atualizado.");
                     self.keymaps = None;
                 }
@@ -426,43 +531,56 @@ fn apply_theme(ctx: &egui::Context) {
     visuals.window_fill = CARD;
     visuals.extreme_bg_color = BG;
     visuals.faint_bg_color = CARD;
-    visuals.selection.bg_fill = ACCENT;
+    visuals.selection.bg_fill = PRIMARY_CONTAINER;
     visuals.hyperlink_color = CYAN;
-    visuals.widgets.noninteractive.bg_fill = PANEL;
-    visuals.widgets.noninteractive.fg_stroke.color = TEXT;
-    visuals.widgets.inactive.bg_fill = CARD_HOVER;
-    visuals.widgets.inactive.weak_bg_fill = CARD_HOVER;
-    visuals.widgets.inactive.fg_stroke.color = TEXT;
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(46, 46, 64);
-    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(46, 46, 64);
-    visuals.widgets.hovered.fg_stroke.color = Color32::WHITE;
-    visuals.widgets.active.bg_fill = ACCENT;
-    visuals.widgets.active.weak_bg_fill = ACCENT;
-    visuals.widgets.active.fg_stroke.color = Color32::WHITE;
-    visuals.widgets.active.corner_radius = CornerRadius::same(10);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(10);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(10);
-    visuals.window_corner_radius = CornerRadius::same(14);
+    visuals.warn_fg_color = WARN;
+    visuals.error_fg_color = ERROR;
+    visuals.widgets.noninteractive.bg_fill = SURFACE_LOW;
+    visuals.widgets.noninteractive.fg_stroke.color = ON_SURFACE_VARIANT;
+    visuals.widgets.inactive.bg_fill = SURFACE_CONTAINER_HIGHEST;
+    visuals.widgets.inactive.weak_bg_fill = SURFACE_CONTAINER_HIGH;
+    visuals.widgets.inactive.fg_stroke.color = ON_SURFACE;
+    visuals.widgets.hovered.bg_fill = SURFACE_CONTAINER_HIGHEST;
+    visuals.widgets.hovered.weak_bg_fill = SURFACE_CONTAINER_HIGH;
+    visuals.widgets.hovered.fg_stroke.color = ON_SURFACE;
+    visuals.widgets.active.bg_fill = PRIMARY_FILL;
+    visuals.widgets.active.weak_bg_fill = PRIMARY_CONTAINER;
+    visuals.widgets.active.fg_stroke.color = ON_PRIMARY;
+    // Material You uses pill-shaped buttons and fully rounded chips.
+    visuals.widgets.active.corner_radius = CornerRadius::same(20);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(20);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(20);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(12);
+    visuals.window_corner_radius = CornerRadius::same(28);
+    visuals.menu_corner_radius = CornerRadius::same(20);
+    visuals.selection.stroke.color = PRIMARY;
+    visuals.button_frame = true;
+    visuals.collapsing_header_frame = true;
+    visuals.slider_trailing_fill = true;
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = egui::vec2(10.0, 10.0);
-    style.spacing.button_padding = egui::vec2(14.0, 7.0);
-    style.spacing.slider_width = 220.0;
+    style.spacing.button_padding = egui::vec2(16.0, 9.0);
+    style.spacing.slider_width = 240.0;
     style.text_styles.insert(
         TextStyle::Heading,
-        FontId::new(21.0, FontFamily::Proportional),
+        FontId::new(24.0, FontFamily::Proportional),
     );
     style
         .text_styles
         .insert(TextStyle::Body, FontId::new(14.5, FontFamily::Proportional));
     style.text_styles.insert(
         TextStyle::Button,
-        FontId::new(14.5, FontFamily::Proportional),
+        FontId::new(14.0, FontFamily::Proportional),
     );
     style.text_styles.insert(
         TextStyle::Small,
-        FontId::new(12.0, FontFamily::Proportional),
+        FontId::new(11.5, FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        TextStyle::Monospace,
+        FontId::new(13.0, FontFamily::Monospace),
     );
     ctx.set_style(style);
 }
@@ -501,11 +619,23 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    let (logo, _) =
+                        ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+                    ui.painter()
+                        .rect_filled(logo, CornerRadius::same(12), PRIMARY_CONTAINER);
+                    ui.painter().text(
+                        logo.center(),
+                        Align2::CENTER_CENTER,
+                        "K",
+                        FontId::new(20.0, FontFamily::Proportional),
+                        PRIMARY,
+                    );
+                    ui.add_space(4.0);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("KeyCore").size(20.0).strong().color(TEXT));
+                        ui.label(RichText::new("KeyCore").size(19.0).strong().color(TEXT));
                         ui.label(
-                            RichText::new("controle nativo para Linux")
-                                .size(12.0)
+                            RichText::new("FUN60 PRO · controle nativo para Linux")
+                                .size(11.5)
                                 .color(MUTED),
                         );
                     });
@@ -539,7 +669,7 @@ impl App {
     fn sidebar(&mut self, ctx: &egui::Context) {
         egui::SidePanel::left("nav")
             .resizable(false)
-            .exact_width(178.0)
+            .exact_width(210.0)
             .frame(
                 egui::Frame::new()
                     .fill(PANEL)
@@ -604,6 +734,24 @@ impl App {
             return;
         };
 
+        card(ui, "Atalhos", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Ajustar cores").clicked() {
+                    self.tab = Tab::Lighting;
+                }
+                if ui.button("Editar teclas").clicked() {
+                    self.tab = Tab::Keymap;
+                }
+                if ui.button("Rapid Trigger e SnapKey").clicked() {
+                    self.tab = Tab::Magnetic;
+                }
+                if ui.button("Desempenho").clicked() {
+                    self.tab = Tab::Settings;
+                }
+            });
+        });
+
+        ui.add_space(4.0);
         ui.columns(2, |cols| {
             card(&mut cols[0], "Teclado", |ui| {
                 grid_row(ui, "Modelo", "FUN60 PRO");
@@ -708,24 +856,45 @@ impl App {
 
         if let Some(light) = &mut self.light {
             card(ui, "Iluminação principal", |ui| {
-                ui.label(RichText::new("Efeito").color(MUTED));
+                color_preview(ui, light.rgb, &light.effect);
+                ui.add_space(10.0);
+
+                ui.label(RichText::new("Efeito").color(MUTED).size(12.0));
                 egui::Grid::new("effects")
-                    .num_columns(3)
-                    .spacing([6.0, 6.0])
+                    .num_columns(4)
+                    .spacing([5.0, 5.0])
                     .show(ui, |ui| {
                         for (idx, name) in rgb::LIGHT_EFFECTS.iter().enumerate() {
                             let selected = light.effect_index == idx as u8;
-                            if ui.selectable_label(selected, *name).clicked() {
+                            let label = EFFECT_LABELS[idx];
+                            let button = ui.add_sized(
+                                [118.0, 28.0],
+                                egui::Button::new(
+                                    RichText::new(label).size(11.5).color(if selected {
+                                        ON_PRIMARY_CONTAINER
+                                    } else {
+                                        TEXT
+                                    }),
+                                )
+                                .fill(if selected {
+                                    PRIMARY_CONTAINER
+                                } else {
+                                    CARD_HOVER
+                                })
+                                .corner_radius(14),
+                            );
+                            let button = button.on_hover_text(*name);
+                            if button.clicked() {
                                 light.effect_index = idx as u8;
                                 light.effect = (*name).to_string();
                             }
-                            if (idx + 1) % 3 == 0 {
+                            if (idx + 1) % 4 == 0 {
                                 ui.end_row();
                             }
                         }
                     });
 
-                ui.add_space(6.0);
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::Slider::new(&mut light.speed, 0..=rgb::MAX_SPEED).text("Velocidade"),
@@ -733,52 +902,20 @@ impl App {
                     ui.add(egui::Slider::new(&mut light.bright, 0..=4).text("Brilho"));
                 });
 
-                ui.add_space(6.0);
-                ui.label(RichText::new("Cor").color(MUTED));
-                ui.horizontal_wrapped(|ui| {
-                    for (_, color) in rgb::COMMON_COLORS {
-                        let c = Color32::from_rgb(
-                            ((color >> 16) & 0xff) as u8,
-                            ((color >> 8) & 0xff) as u8,
-                            (color & 0xff) as u8,
-                        );
-                        let selected = light.rgb
-                            == [
-                                ((color >> 16) & 0xff) as u8,
-                                ((color >> 8) & 0xff) as u8,
-                                (color & 0xff) as u8,
-                            ];
-                        let stroke = if selected {
-                            egui::Stroke::new(2.0_f32, Color32::WHITE)
-                        } else {
-                            egui::Stroke::new(1.0_f32, Color32::from_gray(70))
-                        };
-                        if ui
-                            .add(
-                                egui::Button::new(" ")
-                                    .fill(c)
-                                    .stroke(stroke)
-                                    .min_size(egui::vec2(28.0, 28.0))
-                                    .corner_radius(8),
-                            )
-                            .clicked()
-                        {
-                            light.rgb = [
-                                ((color >> 16) & 0xff) as u8,
-                                ((color >> 8) & 0xff) as u8,
-                                (color & 0xff) as u8,
-                            ];
-                        }
-                    }
-                    ui.color_edit_button_srgb(&mut light.rgb);
-                });
-
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut light.dazzle, "Dazzle");
-                    ui.add(egui::Slider::new(&mut light.option, 0..=15).text("Opção"));
-                });
-
                 ui.add_space(8.0);
+                ui.label(RichText::new("Cor").color(MUTED).size(12.0));
+                color_picker(ui, &mut light.rgb);
+
+                ui.add_space(6.0);
+                egui::CollapsingHeader::new("Opções avançadas")
+                    .id_salt("light-advanced")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        ui.checkbox(&mut light.dazzle, "Modo dazzle (cores em ciclo)");
+                        ui.add(egui::Slider::new(&mut light.option, 0..=15).text("Opção"));
+                    });
+
+                ui.add_space(10.0);
                 apply_light = accent_button(ui, "Aplicar iluminação principal").clicked();
             });
         }
@@ -786,26 +923,49 @@ impl App {
         ui.add_space(4.0);
         if let Some(side) = &mut self.side {
             card(ui, "Iluminação lateral", |ui| {
-                ui.label(RichText::new("Efeito").color(MUTED));
+                color_preview(ui, side.rgb, &side.effect);
+                ui.add_space(10.0);
+
+                ui.label(RichText::new("Efeito").color(MUTED).size(12.0));
                 ui.horizontal_wrapped(|ui| {
                     for (idx, name) in rgb::SIDE_EFFECTS.iter().enumerate() {
                         let selected = side.effect_index == idx as u8;
-                        if ui.selectable_label(selected, *name).clicked() {
+                        let button = ui.add_sized(
+                            [92.0, 28.0],
+                            egui::Button::new(
+                                RichText::new(SIDE_EFFECT_LABELS[idx])
+                                    .size(11.5)
+                                    .color(if selected { ON_PRIMARY_CONTAINER } else { TEXT }),
+                            )
+                            .fill(if selected {
+                                PRIMARY_CONTAINER
+                            } else {
+                                CARD_HOVER
+                            })
+                            .corner_radius(14),
+                        );
+                        let button = button.on_hover_text(*name);
+                        if button.clicked() {
                             side.effect_index = idx as u8;
                             side.effect = (*name).to_string();
                         }
                     }
                 });
+
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.add(egui::Slider::new(&mut side.speed, 0..=4).text("Velocidade"));
                     ui.add(egui::Slider::new(&mut side.bright, 0..=4).text("Brilho"));
                 });
-                ui.horizontal(|ui| {
-                    ui.label("Cor");
-                    ui.color_edit_button_srgb(&mut side.rgb);
-                    ui.checkbox(&mut side.dazzle, "Dazzle");
-                });
-                ui.add_space(8.0);
+
+                ui.add_space(6.0);
+                ui.label(RichText::new("Cor").color(MUTED).size(12.0));
+                color_picker(ui, &mut side.rgb);
+
+                ui.add_space(6.0);
+                ui.checkbox(&mut side.dazzle, "Modo dazzle (cores em ciclo)");
+
+                ui.add_space(10.0);
                 apply_side = accent_button(ui, "Aplicar iluminação lateral").clicked();
             });
         }
@@ -833,12 +993,19 @@ impl App {
         let mut apply_kb = false;
 
         card(ui, "Perfil e desempenho", |ui| {
+            ui.label(
+                RichText::new("A taxa de report define a frequência de polling USB.")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.label("Perfil ativo");
                 ui.add(egui::DragValue::new(&mut settings.profile).range(0..=15));
                 ui.separator();
                 ui.label("Debounce");
-                ui.add(egui::DragValue::new(&mut settings.debounce).range(0..=255));
+                ui.add(egui::DragValue::new(&mut settings.debounce).range(0..=255))
+                    .on_hover_text("Atraso anti-repique em milissegundos.");
             });
             egui::ComboBox::from_label("Taxa de report")
                 .selected_text(format!("{} Hz", settings.report_rate_hz))
@@ -894,8 +1061,9 @@ impl App {
                 "Anti toque acidental",
             );
             ui.horizontal(|ui| {
-                ui.label("RTS stab (ms)");
-                ui.add(egui::DragValue::new(&mut settings.kb_option.rts_stab_ms).range(0..=125));
+                ui.label("Estabilização do RT (ms)");
+                ui.add(egui::DragValue::new(&mut settings.kb_option.rts_stab_ms).range(0..=125))
+                    .on_hover_text("Filtro global do Rapid Trigger, em passos de 25 ms.");
             });
             ui.checkbox(&mut settings.kb_option.wasd_swap, "Trocar WASD");
             ui.add_space(8.0);
@@ -919,21 +1087,56 @@ impl App {
             return;
         }
 
-        card(ui, "Editar uma tecla", |ui| {
+        let mut apply_slot = false;
+        let mut layer_changed = false;
+
+        card(ui, "Camada", |ui| {
             ui.horizontal(|ui| {
-                ui.label("Camada");
-                ui.add(egui::DragValue::new(&mut self.edit_layer).range(0..=3));
-                ui.label("Slot");
-                ui.add(egui::DragValue::new(&mut self.edit_slot).range(0..=127));
-                ui.label("Uso HID");
-                ui.add(egui::TextEdit::singleline(&mut self.edit_usage).desired_width(90.0));
-                if accent_button(ui, "Aplicar slot").clicked() {
-                    self.pending = Some(Action::ApplySlot);
+                for layer in 0..keymap::LAYER_COUNT {
+                    let selected = self.edit_layer == layer;
+                    if ui
+                        .add_sized(
+                            [78.0, 36.0],
+                            egui::Button::new(
+                                RichText::new(format!("Camada {}", layer + 1))
+                                    .size(12.0)
+                                    .color(if selected {
+                                        ON_PRIMARY_CONTAINER
+                                    } else {
+                                        MUTED
+                                    }),
+                            )
+                            .fill(if selected {
+                                PRIMARY_CONTAINER
+                            } else {
+                                CARD_HOVER
+                            })
+                            .corner_radius(16),
+                        )
+                        .clicked()
+                    {
+                        self.edit_layer = layer;
+                        layer_changed = true;
+                    }
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if accent_button(ui, "Ler do teclado").clicked() {
+                        self.pending = Some(Action::LoadKeymaps);
+                    }
+                });
             });
+        });
+
+        ui.add_space(4.0);
+        card(ui, "Selecione uma tecla", |ui| {
+            if let Some(slot) = self.keyboard_preview(ui, PreviewMode::Keymap, self.keymap_slot) {
+                self.keymap_slot = slot;
+                self.sync_keymap_edit();
+            }
+            ui.add_space(4.0);
             ui.label(
                 RichText::new(
-                    "Ex.: 0x04 = A, 0x29 = Esc, 0x2C = Espaço. O slot é a posição na matriz, não a tecla física.",
+                    "Roxo = tecla comum · ciano = Fn · âmbar = macro · brilhante = selecionada",
                 )
                 .size(11.0)
                 .color(MUTED),
@@ -941,45 +1144,67 @@ impl App {
         });
 
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            if accent_button(ui, "Carregar keymaps").clicked() {
-                self.pending = Some(Action::LoadKeymaps);
-            }
-            if ui.button("Limpar").clicked() {
-                self.keymaps = None;
-            }
-        });
+        let slot_name = self.key_label(self.keymap_slot);
+        card(
+            ui,
+            &format!("Remapear {slot_name} (slot {})", self.keymap_slot),
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Uso HID");
+                    ui.add(egui::TextEdit::singleline(&mut self.edit_usage).desired_width(100.0));
+                    apply_slot = accent_button(ui, "Aplicar nesta camada").clicked();
+                });
+                ui.label(
+                RichText::new(
+                    "Ex.: 0x04 = A, 0x29 = Esc, 0x2C = Espaço. Apenas usos simples (0x00–0xFF) são suportados pelo editor.",
+                )
+                .size(11.0)
+                .color(MUTED),
+            );
+            },
+        );
+
+        if apply_slot {
+            self.pending = Some(Action::ApplySlot);
+        }
+        if layer_changed {
+            self.sync_keymap_edit();
+        }
 
         if let Some(layers) = &self.keymaps {
-            for layer in layers {
-                card(ui, &format!("Camada {}", layer.layer), |ui| {
-                    egui::Grid::new(format!("km{}", layer.layer))
-                        .num_columns(4)
-                        .striped(true)
-                        .spacing([16.0, 5.0])
-                        .show(ui, |ui| {
-                            ui.label(RichText::new("Slot").strong().color(MUTED));
-                            ui.label(RichText::new("Tipo").strong().color(MUTED));
-                            ui.label(RichText::new("Tecla").strong().color(MUTED));
-                            ui.label(RichText::new("Bruto").strong().color(MUTED));
-                            ui.end_row();
-                            for slot in layer.keys() {
-                                ui.label(slot.slot.to_string());
-                                ui.label(&slot.kind);
-                                ui.label(slot.name());
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{:02x} {:02x} {:02x} {:02x}",
-                                        slot.raw[0], slot.raw[1], slot.raw[2], slot.raw[3]
-                                    ))
-                                    .color(MUTED)
-                                    .monospace(),
-                                );
-                                ui.end_row();
-                            }
-                        });
-                });
+            if let Some(layer) = layers.get(self.edit_layer as usize) {
                 ui.add_space(4.0);
+                card(
+                    ui,
+                    &format!("Teclas da camada {}", self.edit_layer + 1),
+                    |ui| {
+                        egui::Grid::new(format!("km{}", self.edit_layer))
+                            .num_columns(4)
+                            .striped(true)
+                            .spacing([16.0, 5.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Slot").strong().color(MUTED));
+                                ui.label(RichText::new("Tipo").strong().color(MUTED));
+                                ui.label(RichText::new("Tecla").strong().color(MUTED));
+                                ui.label(RichText::new("Bruto").strong().color(MUTED));
+                                ui.end_row();
+                                for key in layer.keys() {
+                                    ui.label(key.slot.to_string());
+                                    ui.label(&key.kind);
+                                    ui.label(key.name());
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{:02x} {:02x} {:02x} {:02x}",
+                                            key.raw[0], key.raw[1], key.raw[2], key.raw[3]
+                                        ))
+                                        .color(MUTED)
+                                        .monospace(),
+                                    );
+                                    ui.end_row();
+                                }
+                            });
+                    },
+                );
             }
         }
     }
@@ -1001,30 +1226,104 @@ impl App {
             .unwrap_or_else(|| format!("S{slot}"))
     }
 
+    /// Shared 61-key preview. Returns the slot that was clicked, if any.
+    /// The unit size follows the available width so the layout stays responsive.
+    fn keyboard_preview(&self, ui: &mut egui::Ui, mode: PreviewMode, selected: u8) -> Option<u8> {
+        const SPACING: f32 = 3.0;
+        const MAX_UNITS: f32 = 15.25;
+        let unit = ((ui.available_width() - 12.0) / MAX_UNITS).clamp(30.0, 48.0);
+        let key_h = unit * 0.92;
+        let mut clicked = None;
+
+        for (row, widths) in KEY_ROWS.iter().zip(KEY_WIDTHS.iter()) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = SPACING;
+                for (slot, width) in row.iter().zip(widths.iter()) {
+                    let label = self.key_label(*slot);
+                    let mut fill = SURFACE_CONTAINER_HIGH;
+                    let mut text_color = TEXT;
+                    let mut hint = format!("slot {}", *slot);
+
+                    match mode {
+                        PreviewMode::Magnetic => {
+                            if let Some(hall) = &self.hall {
+                                let key_mode =
+                                    hall.key_modes.get(*slot as usize).copied().unwrap_or(0);
+                                let pair =
+                                    hall.snap_bind.get(*slot as usize).copied().unwrap_or(255);
+                                if key_mode & 0x80 == 0 {
+                                    fill = Color32::from_rgb(48, 38, 38);
+                                    hint = "Rapid Trigger desligado".into();
+                                }
+                                if pair != 255 {
+                                    fill = ERROR_CONTAINER;
+                                    text_color = ERROR;
+                                    hint = format!("SnapKey com {}", self.key_label(pair));
+                                }
+                            }
+                        }
+                        PreviewMode::Keymap => {
+                            if let Some(layers) = &self.keymaps {
+                                if let Some(layer) = layers.get(self.edit_layer as usize) {
+                                    if let Some(key) = layer.slots.get(*slot as usize) {
+                                        if !key.is_empty() {
+                                            fill = match key.kind.as_str() {
+                                                "fn" => Color32::from_rgb(27, 71, 68),
+                                                "macro" => Color32::from_rgb(82, 60, 28),
+                                                _ => ACCENT_DIM,
+                                            };
+                                            hint = format!("{} · {}", key.kind, key.name());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if *slot == selected {
+                        fill = PRIMARY_FILL;
+                        text_color = ON_PRIMARY;
+                    }
+                    let response = ui.add_sized(
+                        [unit * width, key_h],
+                        egui::Button::new(RichText::new(&label).size(11.0).color(text_color))
+                            .fill(fill)
+                            .corner_radius(14),
+                    );
+                    if response.clicked() {
+                        clicked = Some(*slot);
+                    }
+                    response.on_hover_text(format!("{label} · {hint}"));
+                }
+            });
+        }
+        clicked
+    }
+
     fn magnetic_tab(&mut self, ui: &mut egui::Ui) {
         if self.device.is_none() {
             ui.label(RichText::new("Teclado não conectado.").color(MUTED));
             return;
         }
 
-        let Some(hall) = self.hall.clone() else {
+        if self.hall.is_none() {
             ui.vertical_centered(|ui| {
-                ui.add_space(40.0);
+                ui.add_space(36.0);
                 ui.label(
-                    RichText::new("Carregue os dados magnéticos para editar o teclado.")
+                    RichText::new("Leia o estado magnético para editar Rapid Trigger e SnapKey.")
                         .size(15.0)
                         .color(MUTED),
                 );
-                ui.add_space(8.0);
+                ui.add_space(10.0);
                 if accent_button(ui, "Ler magnetismo").clicked() {
                     self.pending = Some(Action::LoadHall);
                 }
             });
             return;
-        };
+        }
 
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Magnetismo").size(18.0).strong().color(TEXT));
+            ui.label(RichText::new("Magnetismo").size(19.0).strong().color(TEXT));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Recarregar do teclado").clicked() {
                     self.pending = Some(Action::LoadHall);
@@ -1032,12 +1331,12 @@ impl App {
             });
         });
 
-        // --- Keyboard preview -------------------------------------------------
+        // --- Preview -----------------------------------------------------------
         card(ui, "Selecione uma tecla", |ui| {
             if self.choosing_snap_peer {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Agora clique na tecla parceira na preview.")
+                        RichText::new("Clique na tecla que deve formar o par com a selecionada.")
                             .color(WARN)
                             .strong(),
                     );
@@ -1045,60 +1344,18 @@ impl App {
                         self.choosing_snap_peer = false;
                     }
                 });
+                ui.add_space(4.0);
             }
-            let selected = self.edit_slot;
-            let unit = 38.0_f32;
-            for (row, widths) in KEY_ROWS.iter().zip(KEY_WIDTHS.iter()) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    for (slot, width) in row.iter().zip(widths.iter()) {
-                        let label = self.key_label(*slot);
-                        let mode = hall.key_modes.get(*slot as usize).copied().unwrap_or(0);
-                        let pair = hall.snap_bind.get(*slot as usize).copied().unwrap_or(255);
-                        let rt_off = mode & 0x80 == 0;
-
-                        let fill = if *slot == selected {
-                            ACCENT
-                        } else if pair != 255 {
-                            WARN
-                        } else if rt_off {
-                            Color32::from_rgb(58, 40, 48)
-                        } else {
-                            CARD_HOVER
-                        };
-                        let response = ui.add_sized(
-                            [unit * width, 38.0],
-                            egui::Button::new(RichText::new(&label).size(11.0).color(
-                                if *slot == selected {
-                                    Color32::WHITE
-                                } else {
-                                    TEXT
-                                },
-                            ))
-                            .fill(fill)
-                            .corner_radius(6),
-                        );
-                        if response.clicked() {
-                            if self.choosing_snap_peer {
-                                if *slot != selected {
-                                    self.pending = Some(Action::ApplySnap(*slot, true));
-                                }
-                                self.choosing_snap_peer = false;
-                            } else {
-                                self.edit_slot = *slot;
-                                self.sync_magnetic_edits();
-                            }
-                        }
-                        let hint = if pair != 255 {
-                            format!("SnapKey com {}", self.key_label(pair))
-                        } else if rt_off {
-                            "Rapid Trigger desligado".to_string()
-                        } else {
-                            "Rapid Trigger ligado".to_string()
-                        };
-                        response.on_hover_text(format!("{label} (slot {slot})\n{hint}"));
+            if let Some(slot) = self.keyboard_preview(ui, PreviewMode::Magnetic, self.edit_slot) {
+                if self.choosing_snap_peer {
+                    if slot != self.edit_slot {
+                        self.pending = Some(Action::ApplySnap(slot, true));
                     }
-                });
+                    self.choosing_snap_peer = false;
+                } else {
+                    self.edit_slot = slot;
+                    self.sync_magnetic_edits();
+                }
             }
             ui.add_space(4.0);
             ui.label(
@@ -1117,38 +1374,48 @@ impl App {
         let mut apply_snap = None;
         let mut apply_hv = None;
 
-        card(ui, &format!("Tecla {key_name}"), |ui| {
+        ui.add_space(4.0);
+        card(ui, &format!("Tecla {key_name} · slot {slot}"), |ui| {
             ui.horizontal(|ui| {
                 let mut checked = self.rt_enabled;
                 if ui
                     .checkbox(&mut checked, "Rapid Trigger ligado")
                     .on_hover_text(
-                        "A tecla dispara novamente ao soltar, sem esperar o retorno completo.",
+                        "A tecla dispara de novo ao soltar, sem esperar o retorno completo.",
                     )
                     .clicked()
                 {
                     apply_rt = Some(checked);
                 }
+                ui.label(
+                    RichText::new(if checked {
+                        "resposta rápida"
+                    } else {
+                        "comportamento normal"
+                    })
+                    .size(11.0)
+                    .color(if checked { OK } else { MUTED }),
+                );
             });
-            ui.add_space(4.0);
 
-            // Main travel sliders.
+            ui.add_space(8.0);
+            ui.label(RichText::new("Curso da tecla").color(MUTED).size(12.0));
             for (label, sub, value, target) in [
                 (
-                    "Curso (pressão)",
+                    "Pressão",
                     hall_effect::SUB_TRAVEL,
                     self.edit_travel,
                     &mut self.edit_travel,
                 ),
                 (
-                    "Curso (retorno)",
+                    "Retorno",
                     hall_effect::SUB_LIFT_TRAVEL,
                     self.edit_lift,
                     &mut self.edit_lift,
                 ),
             ] {
                 ui.horizontal(|ui| {
-                    ui.add_sized([110.0, 18.0], egui::Label::new(label));
+                    ui.add_sized([80.0, 18.0], egui::Label::new(label));
                     let mut v = value;
                     ui.add(
                         egui::Slider::new(&mut v, 0.0..=3.4)
@@ -1162,20 +1429,31 @@ impl App {
                 });
             }
 
-            ui.add_space(6.0);
+            ui.add_space(10.0);
             ui.separator();
-            ui.add_space(4.0);
-            ui.label(RichText::new("SnapKey (SOCD)").strong().color(TEXT));
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new("SnapKey (SOCD)")
+                    .strong()
+                    .color(TEXT)
+                    .size(13.0),
+            );
             let peer = self.snap_peer;
             if peer == 255 {
                 ui.label(RichText::new("Sem par vinculado.").color(MUTED));
             } else {
-                ui.label(
-                    RichText::new(format!("{} ↔ {}", key_name, self.key_label(peer))).color(ACCENT),
-                );
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{}", self.key_label(peer)))
+                            .strong()
+                            .color(ACCENT),
+                    );
+                    ui.label(RichText::new("↔").color(MUTED));
+                    ui.label(RichText::new(&key_name).color(TEXT));
+                });
             }
             ui.horizontal(|ui| {
-                if ui.button("Escolher tecla parceira").clicked() {
+                if accent_button(ui, "Escolher tecla parceira").clicked() {
                     self.choosing_snap_peer = true;
                 }
                 if ui.button("Remover par").clicked() && peer != 255 {
@@ -1183,14 +1461,12 @@ impl App {
                 }
             });
             ui.label(
-                RichText::new("Ao pressionar as duas juntas, elas alternam (ex.: A ↔ D).")
+                RichText::new("Pressionando as duas juntas, elas alternam (ex.: A ↔ D).")
                     .size(11.0)
                     .color(MUTED),
             );
 
-            ui.add_space(4.0);
-            ui.separator();
-            ui.add_space(2.0);
+            ui.add_space(8.0);
             egui::CollapsingHeader::new("Ajustes avançados")
                 .id_salt("hall-advanced")
                 .default_open(false)
@@ -1226,11 +1502,9 @@ impl App {
                         });
                     }
                     ui.label(
-                        RichText::new(
-                            "Filtro global de Rapid Trigger fica em Desempenho → RT Stab.",
-                        )
-                        .size(11.0)
-                        .color(MUTED),
+                        RichText::new("Filtro global: Desempenho → Estabilização do RT.")
+                            .size(11.0)
+                            .color(MUTED),
                     );
                 });
         });
@@ -1249,21 +1523,32 @@ impl App {
 
 fn nav(ui: &mut egui::Ui, current: &mut Tab, tab: Tab, label: &str) {
     let selected = *current == tab;
-    let text = RichText::new(label)
-        .size(15.0)
-        .color(if selected { Color32::WHITE } else { MUTED });
+    let text = RichText::new(label).size(14.0).color(if selected {
+        ON_PRIMARY_CONTAINER
+    } else {
+        MUTED
+    });
     let fill = if selected {
-        ACCENT
+        PRIMARY_CONTAINER
     } else {
         Color32::TRANSPARENT
     };
-    if ui
-        .add_sized(
-            [150.0, 34.0],
-            egui::Button::new(text).fill(fill).corner_radius(10),
-        )
-        .clicked()
-    {
+    let response = ui.add_sized(
+        [174.0, 42.0],
+        egui::Button::new(text).fill(fill).corner_radius(21),
+    );
+    let rect = response.rect;
+    if selected {
+        ui.painter().rect_filled(
+            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
+            CornerRadius::same(2),
+            PRIMARY_FILL,
+        );
+    } else {
+        ui.painter()
+            .circle_filled(rect.right_center() - egui::vec2(14.0, 0.0), 3.0, OUTLINE);
+    }
+    if response.clicked() {
         *current = tab;
     }
 }
@@ -1271,22 +1556,24 @@ fn nav(ui: &mut egui::Ui, current: &mut Tab, tab: Tab, label: &str) {
 fn card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(CARD)
-        .corner_radius(14)
-        .inner_margin(Margin::same(16))
+        .stroke(egui::Stroke::new(0.5_f32, OUTLINE_VARIANT))
+        .corner_radius(28)
+        .inner_margin(Margin::same(20))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).size(17.0).strong().color(TEXT));
-            ui.add_space(8.0);
+            ui.label(RichText::new(title).size(18.0).strong().color(TEXT));
+            ui.add_space(10.0);
             add(ui);
         });
 }
 
+/// Filled tonal button: green container with dark "on-primary" text.
 fn accent_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ui.add(
-        egui::Button::new(RichText::new(label).strong().color(Color32::WHITE))
-            .fill(ACCENT)
-            .corner_radius(10)
-            .min_size(egui::vec2(0.0, 32.0)),
+        egui::Button::new(RichText::new(label).strong().color(ON_PRIMARY))
+            .fill(PRIMARY_FILL)
+            .corner_radius(20)
+            .min_size(egui::vec2(0.0, 40.0)),
     )
 }
 
@@ -1307,4 +1594,71 @@ fn color_dot(ui: &mut egui::Ui, rgb: [u8; 3]) {
         7.0,
         Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
     );
+}
+
+/// Wide strip that previews the selected colour and its hex value.
+fn color_preview(ui: &mut egui::Ui, rgb: [u8; 3], effect: &str) {
+    let fill = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(20), fill);
+    let bright = rgb[0] as u32 * 3 + rgb[1] as u32 * 6 + rgb[2] as u32;
+    let text_color = if bright > 900 {
+        Color32::from_rgb(20, 20, 28)
+    } else {
+        Color32::WHITE
+    };
+    ui.painter().text(
+        rect.left_center() + egui::vec2(14.0, 0.0),
+        Align2::LEFT_CENTER,
+        effect,
+        FontId::new(13.5, FontFamily::Proportional),
+        text_color,
+    );
+    ui.painter().text(
+        rect.right_center() - egui::vec2(14.0, 0.0),
+        Align2::RIGHT_CENTER,
+        format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]),
+        FontId::new(13.0, FontFamily::Monospace),
+        text_color,
+    );
+}
+
+/// Vendor palette swatches plus a free colour picker.
+fn color_picker(ui: &mut egui::Ui, rgb: &mut [u8; 3]) {
+    ui.horizontal_wrapped(|ui| {
+        for (idx, packed) in rgb::COMMON_COLORS {
+            let idx = idx as usize;
+            let value = [
+                ((packed >> 16) & 0xff) as u8,
+                ((packed >> 8) & 0xff) as u8,
+                (packed & 0xff) as u8,
+            ];
+            let selected = *rgb == value;
+            let fill = Color32::from_rgb(value[0], value[1], value[2]);
+            let stroke = if selected {
+                egui::Stroke::new(2.5_f32, PRIMARY)
+            } else {
+                egui::Stroke::new(1.0_f32, Color32::from_gray(70))
+            };
+            ui.vertical(|ui| {
+                let button = ui.add(
+                    egui::Button::new(" ")
+                        .fill(fill)
+                        .stroke(stroke)
+                        .min_size(egui::vec2(46.0, 36.0))
+                        .corner_radius(14),
+                );
+                if button.clicked() {
+                    *rgb = value;
+                }
+                button.on_hover_text(COLOR_LABELS[idx]);
+                ui.label(RichText::new(COLOR_LABELS[idx]).size(10.0).color(MUTED));
+            });
+        }
+        ui.vertical(|ui| {
+            ui.color_edit_button_srgb(rgb);
+            ui.label(RichText::new("Personalizada").size(10.0).color(MUTED));
+        });
+    });
 }
