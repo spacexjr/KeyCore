@@ -179,6 +179,7 @@ enum Tab {
     Settings,
     Keymap,
     Magnetic,
+    Debug,
 }
 
 /// Which state the shared 61-key preview visualises.
