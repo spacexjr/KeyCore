@@ -1,0 +1,12 @@
+# MonsGeek FUN60 PRO (3151:5029)
+#
+# Grants the active local session access to the vendor control interface
+# (USB interface 2) without root. No kernel driver is replaced: the keyboard
+# keeps working as a normal HID keyboard.
+
+# All HID interfaces of the keyboard (keyboard, consumer, vendor control).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3151", ATTRS{idProduct}=="5029", MODE="0660", TAG+="uaccess"
+
+# Optional: keep the rule working for the wireless dongle variant as well, if it
+# ever appears with the same product id. Harmless otherwise.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="3151", ATTRS{idProduct}=="5029", MODE="0660", TAG+="uaccess"

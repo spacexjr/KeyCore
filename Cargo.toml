@@ -1,0 +1,26 @@
+[package]
+name = "keycore"
+version = "0.1.0"
+edition = "2021"
+description = "KeyCore — native Linux control for the MonsGeek FUN60 PRO (3151:5029)"
+license = "MIT"
+default-run = "keycore"
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+hidapi = { version = "2", default-features = false, features = ["linux-static-hidraw"] }
+eframe = { version = "0.31", default-features = false, features = ["glow", "x11", "wayland", "default_fonts"] }
+
+[[bin]]
+name = "keycore"
+path = "src/main.rs"
+
+[[bin]]
+name = "keycore-gui"
+path = "src/bin/gui.rs"
+
+[features]
+default = []
